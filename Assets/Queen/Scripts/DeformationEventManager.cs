@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 using UnityEngine.Events;
 
 namespace Queen
@@ -25,6 +25,10 @@ namespace Queen
         [Tooltip("Вызывается при сильном ударе (сила >= strongHitThreshold)")]
         public UnityEvent onStrongHit = new UnityEvent();
 
+        [Tooltip("Вызывается при сильном ударе (сила >= strongHitThreshold)")]
+        public UnityEvent onFinal = new UnityEvent();
+
+
         [Header("Thresholds")]
         [SerializeField] private float mediumHitThreshold = 1.5f;
         [SerializeField] private float strongHitThreshold = 3.0f;
@@ -37,10 +41,13 @@ namespace Queen
         [SerializeField] private int strongHits = 0;
         [SerializeField] private float totalDamage = 0f;
         [SerializeField] private float maxHitForce = 0f;
+        [SerializeField] private float maxHitCount = 15f;
 
         [Header("References")]
         [SerializeField] private HeadDeformationController headController;
 
+
+        private bool isFinaled;
         private void Start()
         {
             // Автоматический поиск HeadDeformationController
@@ -105,6 +112,13 @@ namespace Queen
                 strongHits++;
                 onStrongHit?.Invoke();
             }
+
+            if (totalHits > maxHitCount && !isFinaled) {
+                isFinaled = true;
+                onFinal.Invoke();
+            }
+
+
 
             // Логирование для отладки
             Debug.Log($"Hit detected: Position={hitPosition}, Force={force:F2}, Type={GetHitType(force)}");

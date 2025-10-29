@@ -1,12 +1,12 @@
-using UnityEngine;
+﻿using UnityEngine;
 using System.Collections;
 using System.Collections.Generic;
 
 namespace Queen
 {
     /// <summary>
-    /// Скрипт для появления головы через URP шейдер с эффектом растворения
-    /// Поддерживает последовательное появление нескольких мешей с цветными краями
+    /// Скрипт для появления головы с анимацией масштаба и изменением цвета материалов
+    /// Работает со стандартными URP материалами (без кастомного шейдера)
     /// </summary>
     public class HeadSpawner : MonoBehaviour
     {
@@ -15,7 +15,8 @@ namespace Queen
         [SerializeField] private float spawnDelay = 0f;
         [Tooltip("Длительность эффекта появления (секунды)")]
         [SerializeField] private float spawnDuration = 2.0f;
-        [SerializeField] private AnimationCurve spawnCurve = AnimationCurve.EaseInOut(0, 0, 1, 1);
+        [Tooltip("Кривая анимации масштаба")]
+        [SerializeField] private AnimationCurve scaleCurve = AnimationCurve.EaseInOut(0, 0, 1, 1);
         [SerializeField] private bool spawnOnStart = true;
 
         [Header("Mesh Renderers")]
@@ -24,23 +25,17 @@ namespace Queen
         [Tooltip("Задержка между появлением мешей (секунды)")]
         [SerializeField] private float delayBetweenMeshes = 0.5f;
 
-        [Header("Shader Properties")]
-        [Tooltip("Имя свойства в шейдере для контроля растворения (обычно _DissolveAmount или _Cutoff)")]
-        [SerializeField] private string dissolvePropertyName = "_DissolveAmount";
-        [Tooltip("Направление появления: 0 = снизу вверх, 1 = сверху вниз")]
-        [SerializeField] private bool topToBottom = true;
-        [Tooltip("Имя свойства направления растворения")]
-        [SerializeField] private string dissolveDirectionPropertyName = "_DissolveDirection";
-
-        [Header("Edge Color")]
-        [Tooltip("Цвет краев при появлении")]
-        [SerializeField] private Color edgeColor = Color.cyan;
-        [Tooltip("Имя свойства цвета краев в шейдере")]
-        [SerializeField] private string edgeColorPropertyName = "_EdgeColor";
-        [Tooltip("Ширина цветных краев")]
-        [SerializeField] private float edgeWidth = 0.1f;
-        [Tooltip("Имя свойства ширины краев")]
-        [SerializeField] private string edgeWidthPropertyName = "_EdgeWidth";
+        [Header("Color Settings")]
+        [Tooltip("Начальный цвет материалов при появлении")]
+        [SerializeField] private Color initialColor = Color.red;
+        [Tooltip("Финальный цвет материалов (обычно белый)")]
+        [SerializeField] private Color finalColor = Color.white;
+        [Tooltip("Анимировать изменение цвета")]
+        [SerializeField] private bool animateColor = true;
+        [Tooltip("Кривая анимации цвета")]
+        [SerializeField] private AnimationCurve colorCurve = AnimationCurve.EaseInOut(0, 0, 1, 1);
+        [Tooltip("Имя свойства цвета в материале")]
+        [SerializeField] private string baseColorPropertyName = "_BaseColor";
 
         [Header("Sound")]
         [SerializeField] private AudioSource audioSource;
@@ -50,17 +45,12 @@ namespace Queen
         [Tooltip("Задержка перед проигрыванием звука после появления")]
         [SerializeField] private float soundDelayAfterSpawn = 0.2f;
 
-        [Header("Base Color")]
-        [Tooltip("Базовый цвет меша (без текстуры)")]
-        [SerializeField] private Color baseColor = Color.white;
-        [Tooltip("Имя свойства базового цвета")]
-        [SerializeField] private string baseColorPropertyName = "_BaseColor";
-
         [Header("Debug")]
         [SerializeField] private bool showDebugInfo = false;
 
         private List<Material[]> originalMaterials = new List<Material[]>();
         private List<Material[]> instanceMaterials = new List<Material[]>();
+        private List<Vector3> originalScales = new List<Vector3>();
         private bool isSpawning = false;
         private bool hasSpawned = false;
 
@@ -78,8 +68,8 @@ namespace Queen
                 audioSource = GetComponent<AudioSource>();
             }
 
-            // Сохраняем оригинальные материалы и создаем инстансы
-            SetupMaterials();
+            // Сохраняем оригинальные данные
+            SetupMeshes();
 
             if (spawnOnStart)
             {
@@ -88,12 +78,13 @@ namespace Queen
         }
 
         /// <summary>
-        /// Настройка материалов для эффекта растворения
+        /// Настройка мешей для эффекта появления
         /// </summary>
-        private void SetupMaterials()
+        private void SetupMeshes()
         {
             originalMaterials.Clear();
             instanceMaterials.Clear();
+            originalScales.Clear();
 
             foreach (Renderer renderer in meshRenderers)
             {
@@ -106,37 +97,24 @@ namespace Queen
                 Material[] materials = renderer.materials; // Автоматически создает инстансы
                 instanceMaterials.Add(materials);
 
-                // Настраиваем начальное состояние (полностью невидимый)
-                foreach (Material mat in materials)
+                // Сохраняем оригинальный масштаб
+                originalScales.Add(renderer.transform.localScale);
+
+                // Настраиваем начальное состояние
+                // Устанавливаем начальный цвет
+                if (animateColor)
                 {
-                    if (mat.HasProperty(dissolvePropertyName))
+                    foreach (Material mat in materials)
                     {
-                        mat.SetFloat(dissolvePropertyName, 0f); // Всегда начинаем с 0 (невидимый)
-                    }
-
-                    // Настраиваем направление растворения
-                    if (mat.HasProperty(dissolveDirectionPropertyName))
-                    {
-                        Vector4 direction = topToBottom ? new Vector4(0, -1, 0, 0) : new Vector4(0, 1, 0, 0);
-                        mat.SetVector(dissolveDirectionPropertyName, direction);
-                    }
-
-                    // Настраиваем цвета
-                    if (mat.HasProperty(baseColorPropertyName))
-                    {
-                        mat.SetColor(baseColorPropertyName, baseColor);
-                    }
-
-                    if (mat.HasProperty(edgeColorPropertyName))
-                    {
-                        mat.SetColor(edgeColorPropertyName, edgeColor);
-                    }
-
-                    if (mat.HasProperty(edgeWidthPropertyName))
-                    {
-                        mat.SetFloat(edgeWidthPropertyName, edgeWidth);
+                        if (mat.HasProperty(baseColorPropertyName))
+                        {
+                            mat.SetColor(baseColorPropertyName, initialColor);
+                        }
                     }
                 }
+
+                // Устанавливаем масштаб в 0
+                renderer.transform.localScale = Vector3.zero;
 
                 // Деактивируем Renderer до начала спавна
                 renderer.enabled = false;
@@ -144,7 +122,7 @@ namespace Queen
 
             if (showDebugInfo)
             {
-                Debug.Log($"HeadSpawner: Setup {meshRenderers.Count} mesh renderers with dissolve effect");
+                Debug.Log($"HeadSpawner: Setup {meshRenderers.Count} mesh renderers");
             }
         }
 
@@ -222,12 +200,15 @@ namespace Queen
         /// </summary>
         private IEnumerator SpawnMesh(int meshIndex)
         {
-            if (meshIndex >= instanceMaterials.Count)
+            if (meshIndex >= meshRenderers.Count || meshIndex >= instanceMaterials.Count)
             {
                 yield break;
             }
 
+            Renderer renderer = meshRenderers[meshIndex];
             Material[] materials = instanceMaterials[meshIndex];
+            Vector3 targetScale = originalScales[meshIndex];
+
             float elapsedTime = 0f;
 
             while (elapsedTime < spawnDuration)
@@ -235,42 +216,45 @@ namespace Queen
                 elapsedTime += Time.deltaTime;
                 float normalizedTime = Mathf.Clamp01(elapsedTime / spawnDuration);
 
-                // Применяем кривую анимации
-                float curveValue = spawnCurve.Evaluate(normalizedTime);
+                // Применяем кривую анимации масштаба
+                float scaleProgress = scaleCurve.Evaluate(normalizedTime);
+                renderer.transform.localScale = Vector3.Lerp(Vector3.zero, targetScale, scaleProgress);
 
-                // DissolveAmount всегда идет от 0 до 1
-                float dissolveValue = curveValue;
-
-                // Применяем к всем материалам этого меша
-                foreach (Material mat in materials)
+                // Анимация цвета
+                if (animateColor)
                 {
-                    if (mat != null && mat.HasProperty(dissolvePropertyName))
+                    float colorProgress = colorCurve.Evaluate(normalizedTime);
+                    Color currentColor = Color.Lerp(initialColor, finalColor, colorProgress);
+
+                    foreach (Material mat in materials)
                     {
-                        mat.SetFloat(dissolvePropertyName, dissolveValue);
+                        if (mat != null && mat.HasProperty(baseColorPropertyName))
+                        {
+                            mat.SetColor(baseColorPropertyName, currentColor);
+                        }
                     }
                 }
 
                 yield return null;
             }
 
-            // Устанавливаем финальное значение (полностью видимый)
-            foreach (Material mat in materials)
-            {
-                if (mat != null && mat.HasProperty(dissolvePropertyName))
-                {
-                    mat.SetFloat(dissolvePropertyName, 1f);
-                }
+            // Устанавливаем финальные значения
+            renderer.transform.localScale = targetScale;
 
-                // Опционально: убираем цветные края после появления
-                if (mat.HasProperty(edgeWidthPropertyName))
+            if (animateColor)
+            {
+                foreach (Material mat in materials)
                 {
-                    mat.SetFloat(edgeWidthPropertyName, 0f);
+                    if (mat != null && mat.HasProperty(baseColorPropertyName))
+                    {
+                        mat.SetColor(baseColorPropertyName, finalColor);
+                    }
                 }
             }
 
             if (showDebugInfo)
             {
-                Debug.Log($"HeadSpawner: Mesh {meshIndex} ({meshRenderers[meshIndex].name}) spawned");
+                Debug.Log($"HeadSpawner: Mesh {meshIndex} ({renderer.name}) spawned");
             }
         }
 
@@ -286,7 +270,7 @@ namespace Queen
 
             // Выбираем случайный звук
             AudioClip clip = spawnSounds[Random.Range(0, spawnSounds.Count)];
-            audioSource.PlayOneShot(clip);
+            audioSource.PlayOneShot(clip, 1);
 
             if (showDebugInfo)
             {
@@ -303,34 +287,29 @@ namespace Queen
             isSpawning = false;
             hasSpawned = false;
 
-            // Сбрасываем все меши в невидимое состояние
-            for (int i = 0; i < instanceMaterials.Count; i++)
+            // Сбрасываем все меши в начальное состояние
+            for (int i = 0; i < meshRenderers.Count; i++)
             {
-                Material[] materials = instanceMaterials[i];
-                foreach (Material mat in materials)
+                if (meshRenderers[i] == null) continue;
+
+                // Сбрасываем масштаб
+                meshRenderers[i].transform.localScale = Vector3.zero;
+
+                // Сбрасываем цвет
+                if (i < instanceMaterials.Count && animateColor)
                 {
-                    if (mat != null && mat.HasProperty(dissolvePropertyName))
+                    Material[] materials = instanceMaterials[i];
+                    foreach (Material mat in materials)
                     {
-                        mat.SetFloat(dissolvePropertyName, 0f); // Всегда 0 = невидимый
-                    }
-
-                    if (mat != null && mat.HasProperty(edgeWidthPropertyName))
-                    {
-                        mat.SetFloat(edgeWidthPropertyName, edgeWidth);
-                    }
-
-                    // Восстанавливаем направление
-                    if (mat.HasProperty(dissolveDirectionPropertyName))
-                    {
-                        Vector4 direction = topToBottom ? new Vector4(0, -1, 0, 0) : new Vector4(0, 1, 0, 0);
-                        mat.SetVector(dissolveDirectionPropertyName, direction);
+                        if (mat != null && mat.HasProperty(baseColorPropertyName))
+                        {
+                            mat.SetColor(baseColorPropertyName, initialColor);
+                        }
                     }
                 }
 
-                if (i < meshRenderers.Count && meshRenderers[i] != null)
-                {
-                    meshRenderers[i].enabled = false;
-                }
+                // Деактивируем Renderer
+                meshRenderers[i].enabled = false;
             }
 
             if (showDebugInfo)
@@ -350,24 +329,26 @@ namespace Queen
 
             for (int i = 0; i < meshRenderers.Count; i++)
             {
-                if (meshRenderers[i] != null)
+                if (meshRenderers[i] == null) continue;
+
+                // Включаем Renderer
+                meshRenderers[i].enabled = true;
+
+                // Устанавливаем финальный масштаб
+                if (i < originalScales.Count)
                 {
-                    meshRenderers[i].enabled = true;
+                    meshRenderers[i].transform.localScale = originalScales[i];
                 }
 
-                if (i < instanceMaterials.Count)
+                // Устанавливаем финальный цвет
+                if (i < instanceMaterials.Count && animateColor)
                 {
                     Material[] materials = instanceMaterials[i];
                     foreach (Material mat in materials)
                     {
-                        if (mat != null && mat.HasProperty(dissolvePropertyName))
+                        if (mat != null && mat.HasProperty(baseColorPropertyName))
                         {
-                            mat.SetFloat(dissolvePropertyName, 1f); // 1 = полностью видимый
-                        }
-
-                        if (mat != null && mat.HasProperty(edgeWidthPropertyName))
-                        {
-                            mat.SetFloat(edgeWidthPropertyName, 0f);
+                            mat.SetColor(baseColorPropertyName, finalColor);
                         }
                     }
                 }
@@ -435,6 +416,19 @@ namespace Queen
             else
             {
                 Debug.LogWarning("Show Immediate only works in Play Mode");
+            }
+        }
+
+        [ContextMenu("Reset Spawn")]
+        private void TestReset()
+        {
+            if (Application.isPlaying)
+            {
+                ResetSpawn();
+            }
+            else
+            {
+                Debug.LogWarning("Reset Spawn only works in Play Mode");
             }
         }
 #endif
